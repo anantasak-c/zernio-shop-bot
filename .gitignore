@@ -1,0 +1,17 @@
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# ความลับและข้อมูลลูกค้า ห้ามขึ้น git
+.env*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+
+.DS_Store
+
+# บันทึกงานภายใน ไม่ใช่ส่วนหนึ่งของโค้ดตัวอย่าง
+brief.md

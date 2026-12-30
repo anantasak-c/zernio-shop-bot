@@ -1,0 +1,30 @@
+{
+  "name": "zernio-shop-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "บอตตอบคำถามซ้ำและร่างออเดอร์จากแชต สำหรับร้านค้าเล็ก เชื่อมผ่าน Zernio",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "demo": "node scripts/demo.ts",
+    "dev": "next dev -H 127.0.0.1",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1",
+    "test": "node --test \"tests/*.test.ts\"",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  }
+}
