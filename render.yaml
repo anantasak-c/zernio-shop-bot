@@ -1,0 +1,21 @@
+# ใช้กับปุ่ม "ติดตั้งบน Render" ใน README
+services:
+  - type: web
+    name: shop-bot
+    runtime: node
+    region: singapore
+    # เครื่องเล็กที่สุดที่ใส่ดิสก์ถาวรได้ เครื่องฟรีไม่มีดิสก์ ข้อมูลจะหายเมื่อแอปเปิดใหม่
+    plan: 0.5c-512mb
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:host
+    healthCheckPath: /api/health
+    disk:
+      name: shop-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_FILE
+        value: /var/data/shop.db
+      # Render จะถามตอนติดตั้ง ตั้งอย่างน้อย 8 ตัวอักษร
+      - key: ADMIN_PASSWORD
+        sync: false

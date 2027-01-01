@@ -11,7 +11,7 @@ export function csvCell(value: string): string {
   return `"${safe.replaceAll('"', '""')}"`
 }
 
-const HEADER = ['เลขออเดอร์', 'ยืนยันเมื่อ', 'ชื่อผู้รับ', 'เบอร์โทร', 'ที่อยู่', 'สินค้า', 'วิธีจ่าย', 'ช่องทาง', 'ชื่อในแชต']
+const HEADER = ['เลขออเดอร์', 'ยืนยันเมื่อ', 'ชื่อผู้รับ', 'เบอร์โทร', 'ที่อยู่', 'สินค้า', 'วิธีจ่าย', 'ช่องทาง', 'ชื่อในแชท']
 
 export function ordersToCsv(orders: Order[]): string {
   const rows = orders.map((order) => [

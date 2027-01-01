@@ -4,13 +4,16 @@
  */
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { getEvent, listOrders, openDatabase, type EventRow } from '../lib/db.ts'
+import { getEvent, listOrders, openDatabase, setSetting, type EventRow } from '../lib/db.ts'
+import { loadSample } from '../lib/sample.ts'
 import { formatPhone, PAYMENT_LABELS } from '../lib/format.ts'
 import { formatItem, missingFields } from '../lib/order.ts'
 import { sign } from '../lib/signature.ts'
+import { addHistory } from './demo-history.ts'
+import { startFakeZernio } from './fake-zernio.ts'
 
 const PORT = process.env.PORT || '3000'
 const BASE = `http://127.0.0.1:${PORT}`
@@ -20,31 +23,35 @@ const PASSWORD = randomBytes(6).toString('base64url')
 const RUN = randomBytes(4).toString('hex')
 const once = process.argv.includes('--once')
 
-type Sample = { title: string; chat: string; from: string; text: string; standby?: boolean }
+type Sample = { title: string; chat: string; from: string; text: string; standby?: boolean; staff?: boolean }
 
 const SAMPLES: Sample[] = [
-  { title: 'ถามซ้ำที่มีใน faq.json', chat: 'a', from: 'ฝน สมมุติ', text: 'ค่าส่งเท่าไหร่คะ กี่วันถึง' },
-  { title: 'คำถามที่ไม่มีใน faq.json', chat: 'b', from: 'ลม สมมุติ', text: 'ทำกล่องของขวัญใส่ชื่อเพื่อนได้ไหมครับ' },
+  { title: 'ถามสองเรื่องที่ตั้งคำตอบไว้', chat: 'a', from: 'ฝน สมมุติ', text: 'ค่าส่งเท่าไหร่คะ กี่วันถึง' },
+  { title: 'พิมพ์ผิดก็ตอบได้', chat: 'a', from: 'ฝน สมมุติ', text: 'ร้านอยุ่ไหนอะ' },
+  { title: 'ขอดูสินค้า', chat: 'f', from: 'ใบไม้ สมมุติ', text: 'มีอะไรขายบ้างคะ' },
+  { title: 'แอดมินพิมพ์คำสั่งลัดในแชท', chat: 'f', from: 'แอดมิน', text: 'Kbank', staff: true },
+  { title: 'เรื่องที่ต้องให้คนตอบ', chat: 'g', from: 'เมฆ สมมุติ', text: 'ของอยู่ไหนแล้วคะ' },
+  { title: 'คำถามที่ไม่ได้ตั้งคำตอบไว้', chat: 'b', from: 'ลม สมมุติ', text: 'ทำกล่องของขวัญใส่ชื่อเพื่อนได้ไหมครับ' },
   {
     title: 'สั่งในข้อความเดียว',
     chat: 'c',
     from: 'Manee S.',
-    text: 'เอาคุกกี้เนย2กล่องกราโนล่า 1 ถุงนะคะ ชื่อ มานี รักเรียน โทร0812345678 ที่อยู่ 12 ซอยสุขใจ ถนนพหลโยธิน แขวงจตุจักร เขตจตุจักร กรุงเทพ 10900 เก็บปลายทางค่ะ',
+    text: 'เอาช็อกชิป2กล่องมัทฉะ 1 กล่องนะคะ ชื่อ มานี รักเรียน โทร0812345678 ที่อยู่ 12 ซอยสุขใจ ถนนพหลโยธิน แขวงจตุจักร เขตจตุจักร กรุงเทพ 10900 เก็บปลายทางค่ะ',
   },
-  { title: 'สั่งแบบทยอยส่ง (1)', chat: 'd', from: 'ปิติ สมมุติ', text: 'รับบราวนี่กรอบ ๓ ถุงครับ' },
+  { title: 'สั่งแบบทยอยส่ง (1)', chat: 'd', from: 'ปิติ สมมุติ', text: 'รับเลมอน ๓ กล่องครับ' },
   {
     title: 'สั่งแบบทยอยส่ง (2)',
     chat: 'd',
     from: 'ปิติ สมมุติ',
     text: 'ปิติ ใจกล้า\n๕๕ หมู่ ๒ ต.สุเทพ อ.เมือง\nเชียงใหม่ ๕๐๒๐๐\nโทร. ๐๘๖-๕๕๕-๑๒๓๔',
   },
-  { title: 'แชตที่แอปอื่นดูแลอยู่', chat: 'e', from: 'ดาว สมมุติ', text: 'ค่าส่งเท่าไหร่คะ', standby: true },
+  { title: 'แชทที่แอปอื่นดูแลอยู่', chat: 'e', from: 'ดาว สมมุติ', text: 'ค่าส่งเท่าไหร่คะ', standby: true },
 ]
 
 function envelope(eventId: string, sample: Sample): string {
   return JSON.stringify({
     id: eventId,
-    type: 'message.received',
+    type: sample.staff ? 'message.sent' : 'message.received',
     apiVersion: 2,
     createdAt: new Date().toISOString(),
     data: {
@@ -55,7 +62,7 @@ function envelope(eventId: string, sample: Sample): string {
         conversationId: `demo-chat-${RUN}-${sample.chat}`,
         accountId: 'demo-account',
         platform: 'facebook',
-        direction: 'incoming',
+        direction: sample.staff ? 'outgoing' : 'incoming',
         message: sample.text,
         senderName: sample.from,
         attachments: [],
@@ -80,15 +87,45 @@ async function post(eventId: string, body: string, secret = SECRET): Promise<{ s
   return { status: response.status, outcome }
 }
 
+// สั่งซ้ำระหว่างที่ demo เปิดอยู่ ให้บอกลิงก์เดิม และห้ามล้างข้อมูลที่กำลังใช้
+const RUNNING_FILE = path.resolve('data/demo.json')
+
+async function findRunning(): Promise<{ url: string; password: string } | null> {
+  try {
+    const running = JSON.parse(readFileSync(RUNNING_FILE, 'utf8')) as { url: string; password: string }
+    return (await fetch(`${running.url}/api/health`, { signal: AbortSignal.timeout(3000) })).ok ? running : null
+  } catch {
+    return null
+  }
+}
+
+const running = await findRunning()
+if (running) {
+  console.log(`\nหลังร้านเปิดอยู่แล้ว: ${running.url}\nรหัสผ่านสำหรับรอบนี้: ${running.password}\nกด Ctrl+C ในหน้าต่างที่เปิดไว้เพื่อปิด แล้วค่อยสั่งใหม่ถ้าอยากเริ่มจากต้น\n`)
+  process.exit(0)
+}
+
 for (const suffix of ['', '-shm', '-wal']) rmSync(DATABASE_FILE + suffix, { force: true })
+
+// ร้านคุกกี้ตัวอย่าง และ Zernio จำลองสำหรับลองหน้าเชื่อมเพจ
+process.env.DATABASE_FILE = DATABASE_FILE
+const db = openDatabase(DATABASE_FILE)
+loadSample(db)
+await addHistory(db)
+const draftsBefore = new Set(listOrders(db, 'draft').map((order) => order.id))
+const confirmedBefore = listOrders(db, 'confirmed').length
+const newDrafts = () => listOrders(db, 'draft').filter((order) => !draftsBefore.has(order.id))
+const zernio = await startFakeZernio()
 
 const app = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', PORT], {
   // ค่าว่างทับค่าใน .env เพื่อให้ demo ไม่ส่งข้อความจริงและไม่เรียก Claude แม้ตั้ง key ไว้แล้ว
   env: {
     ...process.env,
     ADMIN_PASSWORD: PASSWORD,
-    ZERNIO_WEBHOOK_SECRET: SECRET,
+    ZERNIO_WEBHOOK_SECRET: '',
     ZERNIO_API_KEY: '',
+    ZERNIO_API_BASE: zernio.base,
+    PUBLIC_URL: '',
     ANTHROPIC_API_KEY: '',
     DATABASE_FILE,
     NEXT_TELEMETRY_DISABLED: '1',
@@ -103,12 +140,20 @@ for (const stream of [app.stdout, app.stderr]) {
     if (ready && !once) process.stdout.write(chunk)
   })
 }
-const stop = () => app.kill('SIGTERM')
+const stop = () => {
+  app.kill('SIGTERM')
+  if (ready) rmSync(RUNNING_FILE, { force: true })
+}
 process.on('exit', stop)
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => process.exit(0))
 app.on('exit', (code) => {
   if (!ready) {
-    console.error(`เปิดแอปไม่สำเร็จ ถ้าพอร์ต ${PORT} ไม่ว่าง ลอง PORT=3100 npm run demo\n\n${appLog}`)
+    const other = appLog.match(/Another next dev server is already running[\s\S]*?(http:\/\/\S+)/)?.[1]
+    console.error(
+      other
+        ? `แอปในโฟลเดอร์นี้เปิดอยู่แล้วที่ ${other} ปิดตัวนั้นก่อน (กด Ctrl+C ในหน้าต่างที่เปิดไว้) แล้วสั่งใหม่`
+        : `เปิดแอปไม่สำเร็จ ถ้าพอร์ต ${PORT} ไม่ว่าง ลอง PORT=3100 npm run demo\n\n${appLog}`,
+    )
     process.exit(code || 1)
   }
 })
@@ -135,7 +180,9 @@ function check(passed: boolean, description: string): void {
 console.log('กำลังเปิดแอปในเครื่อง...')
 await waitUntilReady()
 ready = true
-const db = openDatabase(DATABASE_FILE)
+writeFileSync(RUNNING_FILE, JSON.stringify({ url: `http://localhost:${PORT}`, password: PASSWORD }), { mode: 0o600 })
+// secret ชั่วคราวสำหรับข้อความตัวอย่าง ลบออกหลังส่งครบ หน้าเชื่อมเพจจึงเริ่มจากยังไม่เชื่อม
+setSetting(db, 'webhookSecret', SECRET)
 
 async function finished(eventId: string): Promise<EventRow> {
   for (let i = 0; i < 100; i += 1) {
@@ -151,17 +198,17 @@ for (const [index, sample] of SAMPLES.entries()) {
   const { outcome } = await post(eventId, envelope(eventId, sample))
   console.log(`\n${sample.title}\n  ${sample.from}: ${sample.text.replaceAll('\n', '\n    ')}`)
   if (sample.standby) {
-    check(outcome === 'ignored', 'บอตไม่ยุ่งกับแชตนี้')
+    check(outcome === 'ignored', 'บอทไม่ยุ่งกับแชทนี้')
     continue
   }
   const event = await finished(eventId)
-  if (event.status === 'printed') console.log(`  บอตจะตอบ (ยังไม่ส่งจริง): ${event.detail.replaceAll('\n\n', '\n    ')}`)
-  else if (event.status === 'person') console.log('  บอตไม่ตอบ รอคนตอบ')
+  if (event.status === 'printed') console.log(`  บอทจะตอบ (ยังไม่ส่งจริง): ${event.detail.replaceAll('\n\n', '\n    ')}`)
+  else if (event.status === 'person') console.log('  บอทไม่ตอบ รอคนตอบ')
   else console.log(`  ${event.detail}`)
 }
 
 console.log('\nออเดอร์ที่ร่างไว้ รอคนตรวจ')
-for (const order of listOrders(db, 'draft').reverse()) {
+for (const order of newDrafts().reverse()) {
   const missing = missingFields(order)
   console.log(`  ออเดอร์ ${order.id}: ${order.items.map(formatItem).join(', ')}`)
   console.log(`    ${order.name || '(ไม่มีชื่อ)'} ${formatPhone(order.phone)} · ${PAYMENT_LABELS[order.payment]}`)
@@ -174,9 +221,10 @@ const firstId = `evt_demo_${RUN}_1`
 const firstBody = envelope(firstId, SAMPLES[0]!)
 check((await post(firstId, firstBody)).outcome === 'duplicate', 'ข้อความที่ส่งมาซ้ำ ไม่ตอบซ้ำ')
 check((await post(firstId, firstBody, 'whsec_d3Jvbmc=')).status === 400, 'ลายเซ็นปลอม ไม่รับ')
+for (const key of ['webhookSecret', 'lastMessageAt']) setSetting(db, key, '')
 check((await fetch(`${BASE}/orders.csv`)).status === 401, 'ไม่มีรหัสผ่าน ดาวน์โหลดออเดอร์ไม่ได้')
-check(listOrders(db, 'draft').length === 2, 'ได้ร่างออเดอร์ 2 รายการ')
-check(listOrders(db, 'confirmed').length === 0, 'ไม่มีออเดอร์ที่ยืนยันเอง')
+check(newDrafts().length === 2, 'ได้ร่างออเดอร์ 2 รายการ')
+check(listOrders(db, 'confirmed').length === confirmedBefore, 'ไม่มีออเดอร์ที่ยืนยันเอง')
 
 if (problems.length > 0) {
   console.error(`\nมี ${problems.length} ข้อที่ไม่ผ่าน`)
@@ -184,7 +232,8 @@ if (problems.length > 0) {
 }
 if (once) process.exit(0)
 console.log(`
-เปิดหน้าตรวจออเดอร์: http://localhost:${PORT}
+เปิดหลังร้าน: http://localhost:${PORT}
 รหัสผ่านสำหรับรอบนี้: ${PASSWORD}
+ลองหน้าเชื่อมเพจได้ด้วย key: sk_demo (ต่อกับ Zernio จำลอง ไม่ส่งหาใคร)
 กด Ctrl+C เพื่อปิด
 `)

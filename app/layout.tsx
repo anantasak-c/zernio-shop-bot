@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'ตรวจออเดอร์จากแชต',
+  title: 'หลังร้าน',
   robots: { index: false, follow: false },
 }
 

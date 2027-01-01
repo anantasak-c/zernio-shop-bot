@@ -4,8 +4,13 @@ const PLATFORM_LABELS: Record<string, string> = {
   facebook: 'Messenger', instagram: 'Instagram', whatsapp: 'WhatsApp', line: 'LINE', tiktok: 'TikTok', telegram: 'Telegram',
 }
 
+/** ตัวอักษรแทนรูป ข้ามสระหน้าและเครื่องหมาย เช่น "เพจ" ได้ "พ" */
+export function initial(name: string): string {
+  return name.match(/[ก-ฮA-Za-z0-9]/)?.[0]?.toUpperCase() ?? '•'
+}
+
 export function platformLabel(platform: string): string {
-  return PLATFORM_LABELS[platform] ?? (platform || 'แชต')
+  return PLATFORM_LABELS[platform] ?? (platform || 'แชท')
 }
 
 const dateTime = new Intl.DateTimeFormat('th-TH', {

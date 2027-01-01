@@ -83,7 +83,7 @@ test('event ซ้ำตอบ 200 แต่ไม่ทำงานซ้ำ', 
   assert.deepEqual([repeated.httpStatus, repeated.outcome], [200, 'duplicate'])
 })
 
-test('ข้ามแชตที่แอปอื่นดูแล ข้อความขาออก ข้อความทดสอบ และ event ชนิดอื่น', () => {
+test('ข้ามแชทที่แอปอื่นดูแล ข้อความขาออก ข้อความทดสอบ และ event ชนิดอื่น', () => {
   const db = openDatabase(':memory:')
   for (const overrides of [{ standby: true }, { direction: 'outgoing' }, { test: true }, { type: 'webhook.test' }]) {
     const result = send(db, overrides)

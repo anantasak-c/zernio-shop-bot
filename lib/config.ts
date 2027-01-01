@@ -1,3 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { getConnection } from './connection.ts'
 import { loadFaq } from './faq.ts'
 
 const MIN_PASSWORD_LENGTH = 8
@@ -13,15 +15,12 @@ export function adminPassword(): string {
 }
 
 /** ตรวจค่าที่จำเป็นตอนเปิดแอป คืนรายการคำเตือนที่ไม่ทำให้แอปหยุด */
-export function checkConfig(): string[] {
+export function checkConfig(db: DatabaseSync): string[] {
   adminPassword()
   loadFaq()
   const warnings: string[] = []
-  if (!process.env.ZERNIO_WEBHOOK_SECRET) {
-    warnings.push('ยังไม่มี ZERNIO_WEBHOOK_SECRET: แอปจะยังไม่รับข้อความจาก Zernio')
-  }
-  if (!process.env.ZERNIO_API_KEY) {
-    warnings.push('ยังไม่มี ZERNIO_API_KEY: คำตอบจะพิมพ์ออกหน้าจอ ไม่ส่งหาลูกค้า')
-  }
+  const { secret, apiKey, live } = getConnection(db)
+  if (!secret) warnings.push('ยังไม่ได้เชื่อมเพจ: เปิดหน้า "เชื่อมเพจ" ในแอปเพื่อเริ่ม')
+  else if (!apiKey || !live) warnings.push('บอทยังไม่ตอบจริง: คำตอบจะพิมพ์ออกหน้าจอ ไม่ส่งหาลูกค้า')
   return warnings
 }

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 import { sendReply } from '../lib/reply.ts'
 
+process.env.DATABASE_FILE = ':memory:'
+
 type Call = { url: string; headers: Record<string, string>; body: unknown }
 
 /** จำลองคำตอบจาก Zernio ไม่มีการส่งออกเน็ตจริง */
@@ -30,7 +32,7 @@ test('ไม่มี key ให้พิมพ์แทนการส่ง', 
   assert.equal(calls.length, 0)
 })
 
-test('ส่งไปที่แชตเดิมพร้อม event id เป็น Idempotency-Key', async () => {
+test('ส่งไปที่แชทเดิมพร้อม event id เป็น Idempotency-Key', async () => {
   process.env.ZERNIO_API_KEY = 'test-value'
   const calls = fakeZernio(Response.json({ messageId: 'm1' }))
   assert.deepEqual(await sendReply('c1', 'สวัสดี', 'evt_1'), { status: 'sent' })
@@ -47,7 +49,7 @@ test('เน็ตหลุดหรือโดนจำกัดความ�
   assert.equal(calls.length, 3)
 })
 
-test('แอปอื่นถือแชตอยู่หรือ Zernio ล้มเหลว ไม่ส่งซ้ำ', async () => {
+test('แอปอื่นถือแชทอยู่หรือ Zernio ล้มเหลว ไม่ส่งซ้ำ', async () => {
   process.env.ZERNIO_API_KEY = 'test-value'
   for (const response of [failure(409, 'not_thread_owner'), failure(502, 'platform_api_error')]) {
     const calls = fakeZernio(response)

@@ -31,21 +31,7 @@ export function parseFaq(json: string): FaqEntry[] {
   return entries as FaqEntry[]
 }
 
-/** อ่านไฟล์ใหม่ทุกครั้ง แก้ faq.json แล้วมีผลทันทีโดยไม่ต้อง build ใหม่ */
+/** ใช้ครั้งแรกที่เปิดแอปเท่านั้น หลังจากนั้นแก้คำตอบในหน้า "คำตอบบอท" */
 export function loadFaq(): FaqEntry[] {
   return parseFaq(readFileSync(path.join(/* turbopackIgnore: true */ process.cwd(), 'faq.json'), 'utf8'))
-}
-
-/** คืนคำตอบของทุกหัวข้อที่ลูกค้าถาม หรือ null เมื่อไม่ตรงหัวข้อใดเลย */
-export function answerFromFaq(text: string, entries: FaqEntry[]): string | null {
-  const message = searchKey(text)
-  const answers: string[] = []
-  let length = 0
-  for (const entry of entries) {
-    if (!entry.keywords.some((keyword) => message.includes(searchKey(keyword)))) continue
-    if (length + entry.answer.length + 2 > MAX_REPLY_LENGTH) break
-    answers.push(entry.answer)
-    length += entry.answer.length + 2
-  }
-  return answers.length > 0 ? answers.join('\n\n') : null
 }

@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { chmodSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { OrderFields, OrderItem, Payment } from './order.ts'
@@ -9,11 +9,15 @@ export type IncomingMessage = {
   platform: string
   senderName: string
   text: string
+  /** staff คือแอดมินพิมพ์คำสั่งลัดในแชท */
+  kind?: 'customer' | 'staff'
+  /** ค่าที่ติดมากับปุ่มบนการ์ดสินค้า */
+  payload?: string
 }
 
 /** queued และ working คือยังทำไม่เสร็จ, person คือรอคนตอบ, closed คือคนกดว่าดูแลแล้ว */
 export type EventStatus = 'queued' | 'working' | 'replied' | 'printed' | 'order' | 'person' | 'closed'
-export type EventRow = IncomingMessage & { status: EventStatus; detail: string; receivedAt: number }
+export type EventRow = Required<IncomingMessage> & { status: EventStatus; detail: string; route: string; receivedAt: number }
 
 export type OrderStatus = 'draft' | 'confirmed' | 'cancelled'
 export type Order = OrderFields & {
@@ -63,23 +67,67 @@ const SCHEMA = `
   ) STRICT;
   CREATE INDEX IF NOT EXISTS orders_status ON orders (status, updatedAt);
   CREATE INDEX IF NOT EXISTS orders_conversation ON orders (conversationId, status);
+
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) STRICT;
+
+  CREATE TABLE IF NOT EXISTS published (
+    version INTEGER PRIMARY KEY AUTOINCREMENT,
+    content TEXT NOT NULL,
+    publishedAt INTEGER NOT NULL
+  ) STRICT;
 `
+
+// ฐานข้อมูลจากรุ่นก่อนยังไม่มีคอลัมน์เหล่านี้
+const ADDED_COLUMNS = [
+  ['events', 'kind', `TEXT NOT NULL DEFAULT 'customer'`],
+  ['events', 'payload', `TEXT NOT NULL DEFAULT ''`],
+  ['events', 'route', `TEXT NOT NULL DEFAULT ''`],
+] as const
 
 export function openDatabase(file: string): DatabaseSync {
   if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(file)
+  // ในไฟล์มีข้อมูลลูกค้าและ API key ให้เจ้าของเครื่องอ่านได้คนเดียว
+  if (file !== ':memory:') chmodSync(file, 0o600)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;')
   db.exec(SCHEMA)
+  for (const [table, column, definition] of ADDED_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all()
+    if (!columns.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  }
   return db
 }
 
 const shared = globalThis as typeof globalThis & { shopDatabase?: DatabaseSync }
 
+export function databaseFile(): string {
+  const file = process.env.DATABASE_FILE || 'data/shop.db'
+  return file === ':memory:' ? file : path.resolve(/* turbopackIgnore: true */ process.cwd(), file)
+}
+
 export function database(): DatabaseSync {
-  shared.shopDatabase ??= openDatabase(
-    path.resolve(/* turbopackIgnore: true */ process.cwd(), process.env.DATABASE_FILE || 'data/shop.db'),
-  )
+  shared.shopDatabase ??= openDatabase(databaseFile())
   return shared.shopDatabase
+}
+
+// ---------- ค่าที่ตั้งไว้ ----------
+
+export function getSetting(db: DatabaseSync, key: string): string {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
+  return (row?.value as string | undefined) ?? ''
+}
+
+/** ค่าว่างคือการลบ */
+export function setSetting(db: DatabaseSync, key: string, value: string): void {
+  if (value === '') db.prepare('DELETE FROM settings WHERE key = ?').run(key)
+  else {
+    db.prepare(
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+    ).run(key, value)
+  }
 }
 
 // ---------- ข้อความเข้า ----------
@@ -88,10 +136,13 @@ export function database(): DatabaseSync {
 export function saveEvent(db: DatabaseSync, message: IncomingMessage, now = Date.now()): boolean {
   const result = db
     .prepare(
-      `INSERT INTO events (eventId, conversationId, platform, senderName, text, receivedAt)
-       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (eventId) DO NOTHING`,
+      `INSERT INTO events (eventId, conversationId, platform, senderName, text, kind, payload, receivedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (eventId) DO NOTHING`,
     )
-    .run(message.eventId, message.conversationId, message.platform, message.senderName, message.text, now)
+    .run(
+      message.eventId, message.conversationId, message.platform, message.senderName, message.text,
+      message.kind ?? 'customer', message.payload ?? '', now,
+    )
   return result.changes === 1
 }
 
@@ -103,8 +154,26 @@ export function claimEvent(db: DatabaseSync, eventId: string): EventRow | null {
   return (row as EventRow | undefined) ?? null
 }
 
-export function finishEvent(db: DatabaseSync, eventId: string, status: EventStatus, detail = ''): void {
-  db.prepare('UPDATE events SET status = ?, detail = ? WHERE eventId = ?').run(status, detail, eventId)
+export function finishEvent(db: DatabaseSync, eventId: string, status: EventStatus, detail = '', route = ''): void {
+  db.prepare('UPDATE events SET status = ?, detail = ?, route = ? WHERE eventId = ?').run(status, detail, route, eventId)
+}
+
+/** เคยส่งเรื่องนี้ในแชทเดียวกันหลังเวลาที่กำหนดไหม ใช้กันลูกค้ากดดูสินค้ารัว */
+export function repliedSince(db: DatabaseSync, conversationId: string, route: string, since: number): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM events WHERE conversationId = ? AND route = ? AND kind = 'customer'
+           AND status IN ('replied', 'printed') AND receivedAt >= ? LIMIT 1`,
+      )
+      .get(conversationId, route, since) !== undefined
+  )
+}
+
+export function listReplied(db: DatabaseSync, limit = 10): EventRow[] {
+  return db
+    .prepare(`SELECT * FROM events WHERE status IN ('replied', 'printed') AND text <> '' ORDER BY receivedAt DESC LIMIT ?`)
+    .all(limit) as unknown as EventRow[]
 }
 
 export function getEvent(db: DatabaseSync, eventId: string): EventRow | null {
@@ -114,7 +183,7 @@ export function getEvent(db: DatabaseSync, eventId: string): EventRow | null {
 /** งานที่ค้างเพราะแอปปิดกลางคัน คืนรายการที่ยังใหม่พอให้ทำต่อ ที่เก่ากว่านั้นส่งให้คน */
 export function recoverEvents(db: DatabaseSync, maxAgeMs: number, now = Date.now()): string[] {
   db.prepare(
-    `UPDATE events SET status = 'person', detail = 'แอปปิดอยู่ตอนข้อความเข้า บอตจึงไม่ได้ตอบ'
+    `UPDATE events SET status = 'person', detail = 'แอปปิดอยู่ตอนข้อความเข้า บอทจึงไม่ได้ตอบ'
      WHERE status IN ('queued', 'working') AND receivedAt < ?`,
   ).run(now - maxAgeMs)
   db.exec(`UPDATE events SET status = 'queued' WHERE status = 'working'`)
@@ -140,6 +209,18 @@ export function listForPerson(db: DatabaseSync, limit = 20): EventRow[] {
   return db
     .prepare(`SELECT * FROM events WHERE status = 'person' ORDER BY receivedAt DESC LIMIT ?`)
     .all(limit) as unknown as EventRow[]
+}
+
+/** จำนวนทั้งหมดของแต่ละแท็บในหน้าออเดอร์ */
+export function countWork(db: DatabaseSync): { drafts: number; waiting: number; confirmed: number } {
+  const row = db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM orders WHERE status = 'draft') AS drafts,
+              (SELECT COUNT(*) FROM events WHERE status = 'person') AS waiting,
+              (SELECT COUNT(*) FROM orders WHERE status = 'confirmed') AS confirmed`,
+    )
+    .get()
+  return row as { drafts: number; waiting: number; confirmed: number }
 }
 
 // ---------- ออเดอร์ ----------

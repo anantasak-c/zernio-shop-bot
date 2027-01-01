@@ -14,7 +14,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const error = ERRORS[(await searchParams).error ?? '']
   return (
     <main className="login">
-      <h1>ตรวจออเดอร์จากแชต</h1>
+      <h1>เข้าหลังร้าน</h1>
       <form action={logIn}>
         <label htmlFor="password">รหัสผ่าน</label>
         <input id="password" name="password" type="password" autoComplete="current-password" required autoFocus />

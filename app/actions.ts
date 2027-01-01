@@ -78,5 +78,5 @@ export async function editAgain(form: FormData): Promise<void> {
 export async function markAnswered(form: FormData): Promise<void> {
   await requireLogin()
   closeEvent(database(), text(form, 'eventId'))
-  redirect('/')
+  redirect('/?tab=waiting')
 }

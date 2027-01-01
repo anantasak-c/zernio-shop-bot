@@ -4,9 +4,11 @@ import {
   createOrder, getEvent, getOrder, listForPerson, listOrders, openDatabase, recoverEvents, saveEvent, updateDraft,
 } from '../lib/db.ts'
 import { parseFaq } from '../lib/faq.ts'
+import type { OutMessage } from '../lib/catalog.ts'
 import { keepOnlyQuoted } from '../lib/order-ai.ts'
 import type { OrderFields } from '../lib/order.ts'
 import { processEvent, type Tools } from '../lib/process.ts'
+import { EMPTY_SHOP, type ShopContent } from '../lib/shop.ts'
 
 const FAQ = parseFaq(
   JSON.stringify([
@@ -14,12 +16,16 @@ const FAQ = parseFaq(
     { topic: 'ปลายทาง', keywords: ['ปลายทาง', 'COD'], answer: 'เก็บเงินปลายทางได้ค่ะ' },
   ]),
 )
+const CONTENT: ShopContent = {
+  ...EMPTY_SHOP,
+  answers: FAQ.map((entry, index) => ({ id: String(index), image: '', on: true, ...entry })),
+}
 
 function setup(overrides: Partial<Tools> = {}) {
   const db = openDatabase(':memory:')
-  const sent: [conversationId: string, message: string, eventId: string][] = []
+  const sent: [conversationId: string, message: OutMessage, eventId: string][] = []
   const tools: Tools = {
-    faq: () => FAQ,
+    content: () => CONTENT,
     reply: async (...reply) => {
       sent.push(reply)
       return { status: 'sent' }
@@ -85,7 +91,7 @@ test('ถามระหว่างที่มีร่างค้าง ย�
   assert.equal(sent.length, 1)
 })
 
-test('คนละแชตไม่ปนกัน', async () => {
+test('คนละแชทไม่ปนกัน', async () => {
   const { db, receive } = setup()
   await receive('เอาคุกกี้เนย 2 กล่องค่ะ', 'c1')
   await receive('เอากราโนล่า 1 ถุงค่ะ', 'c2')
